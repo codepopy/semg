@@ -7,6 +7,7 @@ import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.List;
 import java.util.Map;
@@ -45,9 +46,9 @@ public class UserController {
     public ResponseEntity<List<Map<String, Object>>> searchUsers(
             @RequestParam String username) {
 
-        // ❌ Raw string concatenation — attacker controls the full query
-        String sql = "SELECT id, username, email FROM users WHERE username = '" + username + "'";
-        List<Map<String, Object>> results = jdbcTemplate.queryForList(sql);
+        // ✅ Parameterized query — username is bound as a parameter, not concatenated
+        String sql = "SELECT id, username, email FROM users WHERE username = ?";
+        List<Map<String, Object>> results = jdbcTemplate.queryForList(sql, username);
         return ResponseEntity.ok(results);
     }
 
@@ -69,10 +70,26 @@ public class UserController {
      */
     @GetMapping("/report")
     public ResponseEntity<String> getReport(@RequestParam String filename) {
+        // ✅ Reject filenames containing null bytes
+        if (filename.contains("\0")) {
+            return ResponseEntity.badRequest().body("Invalid filename.");
+        }
+
+        // ✅ Restrict filename to safe characters (alphanumeric, hyphen, underscore, dot)
+        if (!filename.matches("[a-zA-Z0-9._-]+")) {
+            return ResponseEntity.badRequest().body("Invalid filename.");
+        }
+
         try {
-            // ❌ No path normalisation — attacker can escape BASE_DIR
-            String filePath = BASE_DIR + filename;
-            String content = new String(Files.readAllBytes(Paths.get(filePath)));
+            // ✅ Normalize the resolved path and verify it stays within BASE_DIR
+            Path basePath = Paths.get(BASE_DIR).toRealPath();
+            Path resolvedPath = basePath.resolve(filename).normalize();
+
+            if (!resolvedPath.startsWith(basePath)) {
+                return ResponseEntity.badRequest().body("Access denied.");
+            }
+
+            String content = new String(Files.readAllBytes(resolvedPath));
             return ResponseEntity.ok(content);
         } catch (IOException e) {
             return ResponseEntity.status(500).body("Error reading file: " + e.getMessage());
