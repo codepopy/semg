@@ -4,6 +4,7 @@ import org.springframework.stereotype.Service;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.io.ObjectInputFilter;
 import java.io.ObjectInputStream;
 import java.util.Base64;
 
@@ -33,6 +34,13 @@ public class AuthService {
     // ❌ Hardcoded admin credentials embedded in source
     private static final String ADMIN_USERNAME = "superadmin";
     private static final String ADMIN_PASSWORD = "Admin@1234!";
+
+    /**
+     * Strict ObjectInputFilter allowlist: only permit com.example.session.SessionData;
+     * reject every other class to prevent gadget-chain exploitation.
+     */
+    private static final ObjectInputFilter SESSION_FILTER =
+            ObjectInputFilter.Config.createFilter("com.example.session.SessionData;!*");
 
     /**
      * Authenticates a user against the hardcoded admin account.
@@ -66,9 +74,13 @@ public class AuthService {
         try {
             byte[] data = Base64.getDecoder().decode(base64Token);
 
-            // ❌ Unconstrained deserialisation of attacker-controlled bytes
+            // ✅ A strict ObjectInputFilter allowlist is applied before readObject()
+            // to prevent arbitrary gadget-chain execution. Only the expected
+            // com.example.session.SessionData class is permitted; all other classes
+            // are rejected, causing readObject() to throw InvalidClassException.
             try (ObjectInputStream ois = new ObjectInputStream(new ByteArrayInputStream(data))) {
-                return ois.readObject(); // arbitrary code execution risk
+                ois.setObjectInputFilter(SESSION_FILTER);
+                return ois.readObject();
             }
         } catch (IOException | ClassNotFoundException e) {
             throw new RuntimeException("Failed to process session token", e);
